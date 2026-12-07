@@ -20,7 +20,7 @@ function streaks(flags) {
   return segs;
 }
 
-let checked = 0, devCount = 0, maxDev = 0;
+let checked = 0, comboTotal = 0, devCount = 0, maxDev = 0;
 const report = [];
 for (let cn = 1; cn <= 9; cn++) {
   const packPath = path.join(OUT, 'bet_pack_' + cn + '.json');
@@ -45,7 +45,18 @@ for (let cn = 1; cn <= 9; cn++) {
       + String(firstExpect).slice(-5) + '-' + String(lastExpect).slice(-5) + ') 不一致');
     continue;
   }
+  // pack 必须带齐可复算的数值字段，缺一个就停下报错，不能靠 NaN 比较静默通过
+  const REQUIRED = ['success_all', 'success_tail100', 'success_tail50', 'longest', 'ge5_count', 'fail_all_open', 'fail_all_closed'];
+  for (const p of pack.combos) {
+    for (const f of REQUIRED) {
+      if (typeof p[f] !== 'number' || !isFinite(p[f])) {
+        console.error('ERROR: 图表 ' + cn + ' 的 pack 缺少或损坏数值字段 ' + f + '，无法复算');
+        process.exit(1);
+      }
+    }
+  }
   checked++;
+  comboTotal += pack.combos.length;
   const chart = charts.charts[String(cn)];
   if (!chart) { console.log('跳过图表 ' + cn + '：charts.json 中无此图'); checked--; continue; }
   const sets = {};
@@ -62,12 +73,23 @@ for (let cn = 1; cn <= 9; cn++) {
     const segs = streaks(flags);
     const longest = segs.length ? Math.max.apply(null, segs.map((s) => s[2])) : 0;
     const ge5 = segs.filter((s) => s[2] >= 5).length;
+    // 尾窗成功次数与失败结构也复算，防止标题/分母与实际窗口脱节
+    const winN = flags.length;
+    const tailSucc = (w) => { const ww = Math.min(w, winN); return flags.slice(winN - ww).filter(Boolean).length; };
+    let fo = 0, fc = 0;
+    for (let i = W0; i < draws.length; i++) {
+      const h = p.combo.filter((x) => perPeriod[i][x]).length;
+      if (h === 0) fc++; else if (h === 3) fo++;
+    }
     const d1 = Math.abs(p.success_all - succ), d2 = Math.abs(p.longest - longest), d3 = Math.abs(p.ge5_count - ge5);
-    if (d1 || d2 || d3) { devCount++; maxDev = Math.max(maxDev, d1, d2, d3); }
+    const d4 = Math.abs(p.success_tail100 - tailSucc(100)), d5 = Math.abs(p.success_tail50 - tailSucc(50));
+    const d6 = Math.abs(p.fail_all_open - fo), d7 = Math.abs(p.fail_all_closed - fc);
+    const devs = [d1, d2, d3, d4, d5, d6, d7];
+    if (devs.some((d) => d)) { devCount++; maxDev = Math.max(maxDev, ...devs); }
   }
   report.push('chart ' + cn + ' 窗口 ' + pack.window.first5 + '-' + pack.window.last5 + '（' + rows + ' 期）');
 }
-console.log('校验：' + checked + ' 图 × 64 组共 ' + (64 * checked) + ' 组，比对成功次数/最长连败/≥5次数三项，不一致 ' + devCount + ' 组，最大偏差 ' + maxDev);
+console.log('校验：' + checked + ' 图 × ' + comboTotal + ' 组，比对成功次数/尾窗成功次数/最长连败/≥5次数/失败结构五项，不一致 ' + devCount + ' 组，最大偏差 ' + maxDev);
 for (const r of report) console.log('  ' + r);
 if (checked === 0) { console.error('ERROR: 没有可校验的图（缺 pack 或开奖数据不匹配）'); process.exit(1); }
 if (devCount > 0) { console.error('ERROR: 存在偏差，先修再交付'); process.exit(1); }

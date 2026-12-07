@@ -6,6 +6,12 @@ const OUT = process.argv[2] || '.';
 const p7 = (q, N) => (1 - Math.pow(1 - Math.pow(q, 7), N - 6));
 const pct = (x) => (x * 100).toFixed(1) + '%';
 
+let chartsMeta = null;
+try { chartsMeta = JSON.parse(fs.readFileSync(path.resolve(__dirname, '..', 'data', 'charts.json'), 'utf8')).meta; } catch (e) { chartsMeta = null; }
+const groupCount = chartsMeta ? Object.keys(chartsMeta.groups).length : 0;
+const groupSizes = chartsMeta ? Object.keys(chartsMeta.groups).map((g) => chartsMeta.groups[g].length) : [];
+const totalCodes = groupSizes.reduce((a, b) => a + b, 0);
+
 const packs = [];
 for (let cn = 1; cn <= 9; cn++) {
   const p = path.join(OUT, 'bet_pack_' + cn + '.json');
@@ -88,7 +94,7 @@ const overlapAvg = overlapCnt ? overlapSum / overlapCnt : 0;
 
 A('## 跨图表一致结论');
 A('');
-A('1. **各图结构相同**：每张图 12 个代码分 A/B/C 三组各 4 个，每期每组恰好 1 个代码不开出。跨 3 组取 3 码（A×B×C）的理论成功率只有 ' + pct(thMin) + '–' + pct(thMax) + '，各图差异极小。');
+A('1. **各图结构相同**：' + totalCodes + ' 个代码分 ' + groupCount + ' 组各 ' + (groupSizes[0] || 0) + ' 个（各图共用同一套代码与分组，差别只在不含集合映射），每期每组恰好 1 个代码不开出。跨 3 组取 3 码（A×B×C，共 ' + packs[0].combos.length + ' 组）的理论成功率只有 ' + pct(thMin) + '–' + pct(thMax) + '，各图差异极小。');
 A('2. **失败几乎全是「3 码全开」**：窗口内总下注 ' + totalBets + ' 次，失败 ' + (failOpen + failClosed) + ' 次（' + pct(failRate) + '），其中「3 码全开」' + failOpen + ' 次（' + pct(failOpen / totalBets) + '），「3 码全不开」' + failClosed + ' 次（' + pct(failClosed / totalBets) + '）——按你的口径，输的时候往往是三个码都中了。');
 A('3. **连败没有惯性**：lag1–3 条件失败率分别为 ' + [0, 1, 2].map((i) => pct(lagS[i] / Math.max(1, lagT[i]))).join(' / ') + '，基准 P(失败) = ' + pct(baseS / Math.max(1, baseT)) + '，差异都在噪声范围内 → 「正在连败」不能用来预测下一期，也不必因此回避。');
 A('4. **' + rows + ' 期实测排名主要是噪声**：实测抽样 σ ≈ ' + (sigma * 100).toFixed(1) + 'pp，与各图内部理论成功率的结构差异（平均 ±' + (spanPP / 2).toFixed(1) + 'pp）同量级，理论 TOP10 与实测 TOP10 平均只重合 ' + overlapAvg.toFixed(1) + ' 组。要分辨结构差约需 ' + needN + ' 期样本。');
