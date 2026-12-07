@@ -28,7 +28,7 @@ const sameWindow = winKeys.length === 1 && packs.every((p) => Number(p.rows) ===
 
 const L = [];
 const A = (s) => L.push(s);
-A('# 代码图表 1–' + packs.length + ' · 下注成功 / 连续下注失败 总览（最近 ' + rows + ' 期）');
+A('# 代码图表 1–' + packs.length + ' · 下注成功 / 连续下注失败 总览（' + (sameWindow ? '最近 ' + rows + ' 期' : '各图窗口不一致') + '）');
 A('');
 if (sameWindow) {
   const w = packs[0].window;
@@ -41,7 +41,7 @@ if (sameWindow) {
 A('- 组合空间：每图 A×B×C = ' + packs[0].combos.length + ' 组；判定：3 码中开出 1~2 个 = 成功；全开或全不开 = 失败');
 A('- 「理论成功率」由图表「不含集合」结构直接算出，与历史开奖无关');
 A('');
-A('| 图 | ' + rows + ' 期成功 TOP3 | 理论最佳组合（理论成功率） | 理论成功率区间 | 全图最长连败 | ≥5 期连败总次数 | 理论最佳组合未来 50 期 ≥7 连败概率 |');
+A('| 图 | ' + (sameWindow ? rows + ' 期' : '本窗口') + '成功 TOP3 | 理论最佳组合（理论成功率） | 理论成功率区间 | 全图最长连败 | ≥5 期连败总次数 | 理论最佳组合未来 50 期 ≥7 连败概率 |');
 A('| :---: | :--- | :--- | :---: | :--- | :---: | :---: |');
 for (const pack of packs) {
   const byS = pack.combos.slice().sort((a, b) => b.success_all - a.success_all || a.combo.join(',').localeCompare(b.combo.join(',')));
@@ -92,7 +92,7 @@ const spanPP = (spanSum / Math.max(1, spanCnt)) * 100;   // 各图内部理论�
 const needN = Math.ceil(4 * pbar * (1 - pbar) / Math.pow(Math.max(0.1, spanPP) / 100, 2));
 const overlapAvg = overlapCnt ? overlapSum / overlapCnt : 0;
 
-A('## 跨图表一致结论');
+A('## 跨图表一致结论' + (sameWindow ? '' : '（各图窗口不同，下列数字为跨窗口汇总，仅供参考）'));
 A('');
 A('1. **各图结构相同**：' + totalCodes + ' 个代码分 ' + groupCount + ' 组各 ' + (groupSizes[0] || 0) + ' 个（各图共用同一套代码与分组，差别只在不含集合映射），每期每组恰好 1 个代码不开出。跨 3 组取 3 码（A×B×C，共 ' + packs[0].combos.length + ' 组）的理论成功率只有 ' + pct(thMin) + '–' + pct(thMax) + '，各图差异极小。');
 A('2. **失败几乎全是「3 码全开」**：窗口内总下注 ' + totalBets + ' 次，失败 ' + (failOpen + failClosed) + ' 次（' + pct(failRate) + '），其中「3 码全开」' + failOpen + ' 次（' + pct(failOpen / totalBets) + '），「3 码全不开」' + failClosed + ' 次（' + pct(failClosed / totalBets) + '）——按你的口径，输的时候往往是三个码都中了。');
