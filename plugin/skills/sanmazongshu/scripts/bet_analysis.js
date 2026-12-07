@@ -106,7 +106,15 @@ function analyzeChart(chartNo, chart, groups, draws, W0, universe) {
     if (winFlags[0] === false) { for (let i = W0 - 1; i >= 0 && !flags[i]; i--) boundaryExtend++; }
     const n = winFlags.length;
     const cnt = (from, to) => { let c = 0; for (let i = Math.max(0, from); i < to; i++) if (winFlags[i]) c++; return c; };
-    const s300 = cnt(0, n), s100 = cnt(n - Math.min(100, n), n), s50 = cnt(n - Math.min(50, n), n);
+    // 各窗口成功次数：名义窗口一律按实际窗口 n 截断，短批次不按名义窗口除
+    const winCount = (w) => { const ww = Math.min(w, n); return cnt(n - ww, n); };
+    const sAll = cnt(0, n), sTail100 = winCount(100), sTail50 = winCount(50);
+    // 窗口内失败结构：「3 码全开」与「3 码全不开」各自次数
+    let failOpen = 0, failClosed = 0;
+    for (let i = W0; i < draws.length; i++) {
+      const hits = combo.filter((x) => open[i][x]).length;
+      if (hits === 0) failClosed++; else if (hits === 3) failOpen++;
+    }
     const streakLen = segsRel.map((s) => s[2]);
     const lastWin = segsRel[segsRel.length - 1];
     const trailing = (lastWin && lastWin[1] === n - 1) ? lastWin[2] : 0;
@@ -115,13 +123,13 @@ function analyzeChart(chartNo, chart, groups, draws, W0, universe) {
       : (g3[0] === g3[1] || g3[1] === g3[2] || g3[0] === g3[2]) ? '2+1 跨组' : '1+1+1 跨组';
     const th = theory(chart, combo, universe);
     return {
-      combo, flags, winFlags, succPeriods, s300, s100, s50, fail300: n - s300,
+      combo, flags, winFlags, succPeriods, winCount, sAll, sTail100, sTail50, failAll: n - sAll, failOpen, failClosed,
       ge5: segsRel.filter((s) => s[2] >= 5), ge6: segsRel.filter((s) => s[2] >= 6), ge7: segsRel.filter((s) => s[2] >= 7),
       longest: streakLen.length ? Math.max.apply(null, streakLen) : 0,
       segsWin: segsRel, trailing, boundaryExtend, groupPattern, theory: th,
     };
   };
-  return { chartNo, allCodes, groupOf, open, mainData: main.map(comboData), allData: subsets.map(comboData), groups };
+  return { chartNo, allCodes, groupOf, open, mainData: main.map(comboData), allData: subsets.map(comboData), groups, universe, setSize: chart[allCodes[0]].length, mainCount: main.length, subCount: subsets.length };
 }
 
 function renderChart(res, draws, W0, rows) {
@@ -134,7 +142,7 @@ function renderChart(res, draws, W0, rows) {
   A('');
   A('- 分析窗口：' + P(first.expect) + ' – ' + P(last.expect) + '（' + n + ' 期，' + String(first.openTime).slice(0, 16) + ' – ' + String(last.openTime).slice(0, 16) + '）');
   A('- 数据源：api.qkltj.com 彩种 6001（哈希分分彩，1 分钟 1 期），额外取 ' + W0 + ' 期缓冲用于边界判定');
-  A('- 组合空间：A×B×C = 64 组（每组 4 个代码，每期每组恰好 1 个代码不开出）');
+  A('- 组合空间：A×B×C = ' + res.mainCount + ' 组（每组 4 个代码，每期每组恰好 1 个代码不开出）');
   A('- 判定：3 码中开出 1~2 个 = 下注成功；开出 3 个或 0 个 = 下注失败');
   A('- 期号 = expect 后 5 位');
   A('');
@@ -145,31 +153,34 @@ function renderChart(res, draws, W0, rows) {
     const ww = Math.min(w, n);   // 实际窗口长度：短批次时按真实期数算，不按名义窗口除
     const from = n - ww;
     const arr = combos.map((c) => ({
-      c, s: w === 300 ? c.s300 : w === 100 ? c.s100 : c.s50,
+      c, s: c.winCount(w),
       pl: c.succPeriods.filter((x) => x.idx >= from).map((x) => P(x.e)),
     }));
     arr.sort((x, y) => (y.s - x.s) || (x.c.longest - y.c.longest) || cmpCombo(x.c.combo, y.c.combo));
     return arr;
   };
-  for (const w of [300, 100, 50]) {
-    const arr = board(w);
-    A('### 📊 最近 ' + w + ' 期下注成功总次数 TOP 6');
+  // 名义窗口 300/100/50 先按实际窗口 n 截断，再按长度去重，短批次不重复出同一张表
+  const usedWins = [];
+  for (const w of [300, 100, 50]) { const ww = Math.min(w, n); if (usedWins.indexOf(ww) < 0) usedWins.push(ww); }
+  for (const ww of usedWins) {
+    const arr = board(ww);
+    A('### 📊 最近 ' + ww + ' 期下注成功总次数 TOP 6');
     A('');
     A('| 排名 | 组合 (A｜B｜C) | 成功总次数 | 实测成功率 | 理论成功率 | 成功期号明细 |');
     A('| :---: | :---: | :---: | :---: | :---: | :--- |');
     arr.slice(0, 6).forEach((r, i) => {
-      A('| ' + (i + 1) + ' | ' + r.c.combo.join(', ') + ' | ' + r.s + ' | ' + pct(r.s / Math.min(w, n)) + ' | ' + pct(r.c.theory.successRate) + ' | ' + r.pl.join('、') + ' |');
+      A('| ' + (i + 1) + ' | ' + r.c.combo.join(', ') + ' | ' + r.s + ' | ' + pct(r.s / ww) + ' | ' + pct(r.c.theory.successRate) + ' | ' + r.pl.join('、') + ' |');
     });
     A('');
   }
-  A('> 并列处理：成功次数降序 → 历史最长连败段升序（越短越稳）→ 组合字典序。近 100 / 50 期 = 本批窗口最后 N 期，窗口内重算。「理论成功率」= 由图表「不含集合」结构直接算出（见第四项），不是拟合值。'
+  A('> 并列处理：成功次数降序 → 历史最长连败段升序（越短越稳）→ 组合字典序。' + usedWins.map((x) => '近 ' + x + ' 期').join(' / ') + ' = 本批窗口最后 N 期，窗口内重算。「理论成功率」= 由图表「不含集合」结构直接算出（见第四项），不是拟合值。'
     + (n < 300 ? '本次实际 ' + n + ' 期，短于名义窗口，各窗按实际期数 min(w,n) 计算。' : ''));
   A('');
 
   A('## 第二项 · 连续下注失败 ≥5 期次数排名（最近 ' + n + ' 期）');
   A('');
   const ge5rows = combos.map((c) => ({ c, k: c.ge5.length })).filter((r) => r.k > 0);
-  ge5rows.sort((x, y) => (y.k - x.k) || (x.c.longest - y.c.longest) || (y.c.fail300 - x.c.fail300) || cmpCombo(x.c.combo, y.c.combo));
+  ge5rows.sort((x, y) => (y.k - x.k) || (x.c.longest - y.c.longest) || (y.c.failAll - x.c.failAll) || cmpCombo(x.c.combo, y.c.combo));
   A('| 排名 | 组合 (A｜B｜C) | ≥5 期连败次数 | 最长一次 | 理论失败率 | 各次连败明细（起止期号 · 期数） |');
   A('| :---: | :---: | :---: | :---: | :---: | :--- |');
   ge5rows.slice(0, 10).forEach((r, i) => {
@@ -180,7 +191,7 @@ function renderChart(res, draws, W0, rows) {
   A('');
   const totalGe5 = combos.reduce((s, c) => s + c.ge5.length, 0);
   const bExtend = combos.filter((c) => c.boundaryExtend > 0);
-  A('> 64 组在窗口内共出现 ' + totalGe5 + ' 次 ≥5 期连败（平均每组 ' + (totalGe5 / 64).toFixed(1) + ' 次）。并列处理：次数降序 → 最长连败段升序 → 失败总期数升序 → 组合字典序。');
+  A('> ' + res.mainCount + ' 组在窗口内共出现 ' + totalGe5 + ' 次 ≥5 期连败（平均每组 ' + (totalGe5 / res.mainCount).toFixed(1) + ' 次）。并列处理：次数降序 → 最长连败段升序 → 失败总期数升序 → 组合字典序。');
   A('> 连败段一律按窗口内长度计算；本次有 ' + bExtend.length + ' 组的窗口首期正处在连败中（向前还连败 ' + Math.max.apply(null, bExtend.map((c) => c.boundaryExtend).concat([0])) + ' 期，实际更长），其窗口内段已计入上述次数。');
   A('');
 
@@ -188,15 +199,15 @@ function renderChart(res, draws, W0, rows) {
   A('');
   const allStreaks = [];
   for (const c of combos) for (const s of c.segsWin) allStreaks.push({ c, s });
-  allStreaks.sort((x, y) => (y.s[2] - x.s[2]) || (y.c.s300 - x.c.s300) || cmpCombo(x.c.combo, y.c.combo));
-  A('| 排名 | 组合 (A｜B｜C) | 起始期号 | 结束期号 | 连续失败期数 | 该组合 300 期成功次数 | 理论失败率 | 当前状态 |');
+  allStreaks.sort((x, y) => (y.s[2] - x.s[2]) || (y.c.sAll - x.c.sAll) || cmpCombo(x.c.combo, y.c.combo));
+  A('| 排名 | 组合 (A｜B｜C) | 起始期号 | 结束期号 | 连续失败期数 | 该组合 ' + n + ' 期成功次数 | 理论失败率 | 当前状态 |');
   A('| :---: | :---: | :---: | :---: | :---: | :---: | :---: | :--- |');
   allStreaks.slice(0, 10).forEach((r, i) => {
     const isLast = r.c.segsWin.length && r.c.segsWin[r.c.segsWin.length - 1][0] === r.s[0];
-    A('| ' + (i + 1) + ' | ' + r.c.combo.join(', ') + ' | ' + P(draws[W0 + r.s[0]].expect) + ' | ' + P(draws[W0 + r.s[1]].expect) + ' | ' + r.s[2] + ' | ' + r.c.s300 + ' | ' + pct(r.c.theory.failRate) + ' | ' + (isLast && r.c.trailing >= r.s[2] ? '连败中（已 ' + r.c.trailing + ' 期）' : '已结束') + ' |');
+    A('| ' + (i + 1) + ' | ' + r.c.combo.join(', ') + ' | ' + P(draws[W0 + r.s[0]].expect) + ' | ' + P(draws[W0 + r.s[1]].expect) + ' | ' + r.s[2] + ' | ' + r.c.sAll + ' | ' + pct(r.c.theory.failRate) + ' | ' + (isLast && r.c.trailing >= r.s[2] ? '连败中（已 ' + r.c.trailing + ' 期）' : '已结束') + ' |');
   });
   A('');
-  A('> 全窗口最长连败 = ' + (allStreaks.length ? allStreaks[0].s[2] : 0) + ' 期。并列处理：连败期数降序 → 该组合 300 期成功次数降序 → 组合字典序。同一组合的不同时间段分别占一个名次。');
+  A('> 全窗口最长连败 = ' + (allStreaks.length ? allStreaks[0].s[2] : 0) + ' 期。并列处理：连败期数降序 → 该组合 ' + n + ' 期成功次数降序 → 组合字典序。同一组合的不同时间段分别占一个名次。');
   A('');
 
   A('## 第四项 · 选号方法');
@@ -210,66 +221,69 @@ function renderChart(res, draws, W0, rows) {
       if (hits === 0) allClosedFail++; else if (hits === 3) allOpenFail++;
     }
   }
-  A('- 64 组 × ' + n + ' 期共 ' + (64 * n) + ' 次下注，失败 ' + (allOpenFail + allClosedFail) + ' 次（' + pct((allOpenFail + allClosedFail) / (64 * n)) + '）');
-  A('- 其中「3 码全开」' + allOpenFail + ' 次（' + pct(allOpenFail / (64 * n)) + '），「3 码全不开」' + allClosedFail + ' 次（' + pct(allClosedFail / (64 * n)) + '）');
+  A('- ' + res.mainCount + ' 组 × ' + n + ' 期共 ' + (res.mainCount * n) + ' 次下注，失败 ' + (allOpenFail + allClosedFail) + ' 次（' + pct((allOpenFail + allClosedFail) / (res.mainCount * n)) + '）');
+  A('- 其中「3 码全开」' + allOpenFail + ' 次（' + pct(allOpenFail / (res.mainCount * n)) + '），「3 码全不开」' + allClosedFail + ' 次（' + pct(allClosedFail / (res.mainCount * n)) + '）');
   A('- 结论：**失败几乎全部来自「3 码全开」**。按你的口径，输的时候往往是「三个码都中了」；真正「三个都没中」的极少。这是规则的结构性特征，不是选号水平问题。');
   A('');
-  A('### 4.2 成功率是能事先算出来的（不需要等 300 期开奖）');
+  A('### 4.2 成功率是能事先算出来的（不需要等开奖数据积累到 ' + n + ' 期）');
   A('');
-  A('设代码 x 的「不含集合」为 Dₓ（三号码组合，250 个），当期三号码组合记为 c，则代码 x 开出 ⟺ c ∉ Dₓ。于是对组合 (a,b,c)：');
+  A('设代码 x 的「不含集合」为 Dₓ（三号码组合，' + res.setSize + ' 个），当期三号码组合记为 c，则代码 x 开出 ⟺ c ∉ Dₓ。于是对组合 (a,b,c)：');
   A('');
-  A('- 三码全开（三码全失败的一种）⟺ 落期号 ∉ D_a ∪ D_b ∪ D_c → 概率 = (1000 − |D_a ∪ D_b ∪ D_c|) / 1000');
-  A('- 三码全不开（另一种失败）⟺ 落期号 ∈ D_a ∩ D_b ∩ D_c → 概率 = |D_a ∩ D_b ∩ D_c| / 1000');
+  A('- 三码全开（三码全失败的一种）⟺ 落期号 ∉ D_a ∪ D_b ∪ D_c → 概率 = (' + res.universe + ' − |D_a ∪ D_b ∪ D_c|) / ' + res.universe);
+  A('- 三码全不开（另一种失败）⟺ 落期号 ∈ D_a ∩ D_b ∩ D_c → 概率 = |D_a ∩ D_b ∩ D_c| / ' + res.universe);
   A('- **理论成功率 = 1 − 上面两项之和**，与历史开奖无关，是图表数据结构本身决定的。');
   A('');
   const thByCombo = combos.map((c) => ({ c, t: c.theory.successRate }));
   thByCombo.sort((x, y) => (y.t - x.t) || cmpCombo(x.c.combo, y.c.combo));
   A('**64 组按理论成功率排序（这就是选号答案，不是历史排名）**：');
   A('');
-  A('| 排名 | 组合 (A｜B｜C) | 理论成功率 | 理论失败率 | 实测 300 期成功率 | 未来 50 期出现 ≥7 连败的理论概率 |');
+  A('| 排名 | 组合 (A｜B｜C) | 理论成功率 | 理论失败率 | 实测 ' + n + ' 期成功率 | 未来 50 期出现 ≥7 连败的理论概率 |');
   A('| :---: | :---: | :---: | :---: | :---: | :---: |');
   thByCombo.slice(0, 10).forEach((r, i) => {
-    A('| ' + (i + 1) + ' | ' + r.c.combo.join(', ') + ' | ' + pct(r.t) + ' | ' + pct(r.c.theory.failRate) + ' | ' + pct(r.c.s300 / n) + ' | ' + pct(streakProb(r.c.theory.failRate, 7, 50)) + ' |');
+    A('| ' + (i + 1) + ' | ' + r.c.combo.join(', ') + ' | ' + pct(r.t) + ' | ' + pct(r.c.theory.failRate) + ' | ' + pct(r.c.sAll / n) + ' | ' + pct(streakProb(r.c.theory.failRate, 7, 50)) + ' |');
   });
   A('');
   A('**理论最差（避雷）5 组**：');
   A('');
-  A('| 组合 (A｜B｜C) | 理论成功率 | 理论失败率 | 实测 300 期成功率 | 未来 50 期出现 ≥7 连败的理论概率 |');
+  A('| 组合 (A｜B｜C) | 理论成功率 | 理论失败率 | 实测 ' + n + ' 期成功率 | 未来 50 期出现 ≥7 连败的理论概率 |');
   A('| :---: | :---: | :---: | :---: | :---: |');
   thByCombo.slice(-5).reverse().forEach((r) => {
-    A('| ' + r.c.combo.join(', ') + ' | ' + pct(r.t) + ' | ' + pct(r.c.theory.failRate) + ' | ' + pct(r.c.s300 / n) + ' | ' + pct(streakProb(r.c.theory.failRate, 7, 50)) + ' |');
+    A('| ' + r.c.combo.join(', ') + ' | ' + pct(r.t) + ' | ' + pct(r.c.theory.failRate) + ' | ' + pct(r.c.sAll / n) + ' | ' + pct(streakProb(r.c.theory.failRate, 7, 50)) + ' |');
   });
   A('');
   // 理论与实测相关性
-  const xs = combos.map((c) => c.theory.successRate), ys = combos.map((c) => c.s300 / n);
+  const xs = combos.map((c) => c.theory.successRate), ys = combos.map((c) => c.sAll / n);
   const mx = xs.reduce((a, b) => a + b, 0) / xs.length, my = ys.reduce((a, b) => a + b, 0) / ys.length;
   let sxy = 0, sxx = 0, syy = 0;
   for (let i = 0; i < xs.length; i++) { sxy += (xs[i] - mx) * (ys[i] - my); sxx += (xs[i] - mx) ** 2; syy += (ys[i] - my) ** 2; }
   const corr = (sxx && syy) ? sxy / Math.sqrt(sxx * syy) : 0;
   const thRank = combos.slice().sort((a, b) => (b.theory.successRate - a.theory.successRate) || cmpCombo(a.combo, b.combo)).map((c) => c.combo.join(','));
-  const emRank = combos.slice().sort((a, b) => (b.s300 - a.s300) || cmpCombo(a.combo, b.combo)).map((c) => c.combo.join(','));
+  const emRank = combos.slice().sort((a, b) => (b.sAll - a.sAll) || cmpCombo(a.combo, b.combo)).map((c) => c.combo.join(','));
   let sameTop10 = 0;
   for (const k of thRank.slice(0, 10)) if (emRank.slice(0, 10).indexOf(k) >= 0) sameTop10++;
-  A('**理论 vs 实测校验**：64 组理论成功率与实测 300 期成功率的相关系数 r = ' + corr.toFixed(3) + '；理论 TOP10 与实测 TOP10 重合 ' + sameTop10 + ' 组。');
+  A('**理论 vs 实测校验**：' + res.mainCount + ' 组理论成功率与实测 ' + n + ' 期成功率的相关系数 r = ' + corr.toFixed(3) + '；理论 TOP10 与实测 TOP10 重合 ' + sameTop10 + ' 组。');
   A('');
-  const pbar = combos.reduce((s, c) => s + c.s300, 0) / combos.length / n;
+  const pbar = combos.reduce((s, c) => s + c.sAll, 0) / combos.length / n;
   const sigma = Math.sqrt(pbar * (1 - pbar) / n);
-  A('> **关键结论**：64 组跨组组合的理论成功率只差 ±1.9pp（54.3%–58.0%），而 300 期实测的抽样噪声 σ ≈ ' + (sigma * 100).toFixed(1) + 'pp，所以**300 期实测排名主要是抽样噪声**（r = ' + corr.toFixed(3) + '，TOP10 仅重合 ' + sameTop10 + ' 组）。要用历史数据分辨 ±2pp 的结构差，约需 400–800 期样本。真正量级上的差别在组合结构上（见 4.3）。');
+  const thMin = Math.min.apply(null, xs), thMax = Math.max.apply(null, xs);
+  const spanPP = (thMax - thMin) * 100;
+  const sigmaPP = sigma * 100;
+  const needN = Math.ceil(4 * pbar * (1 - pbar) / Math.pow(Math.max(0.1, spanPP) / 100, 2));
+  A('> **关键结论**：' + res.mainCount + ' 组跨组组合的理论成功率只差 ±' + (spanPP / 2).toFixed(1) + 'pp（' + pct(thMin) + '–' + pct(thMax) + '），而 ' + n + ' 期实测的抽样噪声 σ ≈ ' + sigmaPP.toFixed(1) + 'pp，所以**' + n + ' 期实测排名主要是抽样噪声**（r = ' + corr.toFixed(3) + '，TOP10 仅重合 ' + sameTop10 + ' 组）。要把抽样噪声压到结构差的一半（±' + (spanPP / 2).toFixed(1) + 'pp）以下，约需 ' + needN + ' 期样本。真正量级上的差别在组合结构上（见 4.3）。');
   A('');
-  A('### 4.3 不同组合结构的天花板（全部 220 组三码子集实测 + 理论）');
+  A('### 4.3 不同组合结构的天花板（全部 ' + res.subCount + ' 组三码子集实测 + 理论）');
   A('');
-  A('| 组合结构 | 组数 | 理论成功率 | 实测 300 期平均成功率 | 实测平均最长连败 | 平均 ≥5 期连败次数 |');
+  A('| 组合结构 | 组数 | 理论成功率 | 实测 ' + n + ' 期平均成功率 | 实测平均最长连败 | 平均 ≥5 期连败次数 |');
   A('| :--- | :---: | :---: | :---: | :---: | :---: |');
   const pats = {};
   for (const c of res.allData) { if (!pats[c.groupPattern]) pats[c.groupPattern] = []; pats[c.groupPattern].push(c); }
-  const theoryText = { '同组3码': '75.0%（固定）', '1+1+1 跨组': '约 56.3%（随重叠结构浮动）', '2+1 跨组': '约 62.5%（随重叠结构浮动）' };
   for (const p of Object.keys(pats)) {
     const arr = pats[p];
-    const avgRate = arr.reduce((s, c) => s + c.s300, 0) / arr.length / n;
+    const avgRate = arr.reduce((s, c) => s + c.sAll, 0) / arr.length / n;
     const avgTh = arr.reduce((s, c) => s + c.theory.successRate, 0) / arr.length;
     const avgLong = arr.reduce((s, c) => s + c.longest, 0) / arr.length;
     const avgGe5 = arr.reduce((s, c) => s + c.ge5.length, 0) / arr.length;
-    A('| ' + p + ' | ' + arr.length + ' | ' + (theoryText[p] || '-') + '（单组区间 ' + pct(Math.min.apply(null, arr.map((c) => c.theory.successRate))) + '–' + pct(Math.max.apply(null, arr.map((c) => c.theory.successRate))) + '） | ' + pct(avgRate) + ' | ' + avgLong.toFixed(1) + ' 期 | ' + avgGe5.toFixed(1) + ' 次 |');
+    A('| ' + p + ' | ' + arr.length + ' | ' + pct(avgTh) + '（单组区间 ' + pct(Math.min.apply(null, arr.map((c) => c.theory.successRate))) + '–' + pct(Math.max.apply(null, arr.map((c) => c.theory.successRate))) + '） | ' + pct(avgRate) + ' | ' + avgLong.toFixed(1) + ' 期 | ' + avgGe5.toFixed(1) + ' 次 |');
   }
   A('');
   A('> 原因：每期每组 4 个代码恰好 1 个不开出。① 同组取 3 码 → 最多 1 个被关 → 至少 2 个开出 → 成功 75%，且失败率恒定 25%；② 1+1+1 跨组 → 三码各自 3/4 概率开出 → 成功 ≈56.3%，但跨组「不含集合」重叠越多越差；③ 2+1 跨组 → 同组那两个码不可能同时被关 → 至少 1 个开出 → 成功 ≈62.5%。');
@@ -278,16 +292,21 @@ function renderChart(res, draws, W0, rows) {
   A('');
   A('| 结构 | 理论失败率 | 理论成功率 | ≥6 连败概率 | ≥7 连败概率 | 实测平均 ≥5 连败次数 |');
   A('| :--- | :---: | :---: | :---: | :---: | :---: |');
-  const structRows = [
-    ['同组 3 码（12 组）', 0.25, pats['同组3码'] ? pats['同组3码'].reduce((s, c) => s + c.ge5.length, 0) / pats['同组3码'].length : 0],
-    ['2+1 跨组（144 组）', 0.375, pats['2+1 跨组'] ? pats['2+1 跨组'].reduce((s, c) => s + c.ge5.length, 0) / pats['2+1 跨组'].length : 0],
-    ['1+1+1 跨组（64 组）', 0.4375, pats['1+1+1 跨组'] ? pats['1+1+1 跨组'].reduce((s, c) => s + c.ge5.length, 0) / pats['1+1+1 跨组'].length : 0],
-  ];
+  const structRows = [];
+  for (const key of ['同组3码', '2+1 跨组', '1+1+1 跨组']) {
+    const arr = pats[key] || [];
+    const avgFail = arr.length ? arr.reduce((s, c) => s + c.theory.failRate, 0) / arr.length : 0;
+    const avgGe5 = arr.length ? arr.reduce((s, c) => s + c.ge5.length, 0) / arr.length : 0;
+    structRows.push([key + '（' + arr.length + ' 组）', avgFail, avgGe5]);
+  }
   for (const sr of structRows) {
     A('| ' + sr[0] + ' | ' + pct(sr[1]) + ' | ' + pct(1 - sr[1]) + ' | ' + pct(streakProb(sr[1], 6, 50)) + ' | ' + pct(streakProb(sr[1], 7, 50)) + ' | ' + sr[2].toFixed(1) + ' 次 |');
   }
   A('');
-  A('> 这是本次分析最重要的结论：**要达成「不出现连续失败 ≥6/≥7 期」，靠「在 64 组里挑表现好的」是做不到的（各家 ≥7 连败概率都在 10%–17% 量级），要改的是组合结构本身**——同组取 3 码，失败率恒定 25%，未来 50 期撞上 ≥7 连败的概率只有约 ' + pct(streakProb(0.25, 7, 50)) + '，是跨组方案的 1/' + Math.round(streakProb(0.4375, 7, 50) / streakProb(0.25, 7, 50)) + '。');
+  const failSame = structRows[0][1], failCross = structRows[2][1];
+  const p7Same = streakProb(failSame, 7, 50), p7Cross = streakProb(failCross, 7, 50);
+  const p7All = combos.map((c) => streakProb(c.theory.failRate, 7, 50));
+  A('> 这是本次分析最重要的结论：**要达成「不出现连续失败 ≥6/≥7 期」，靠「在 ' + res.mainCount + ' 组里挑表现好的」是做不到的（各家 ≥7 连败概率都在 ' + pct(Math.min.apply(null, p7All)) + '–' + pct(Math.max.apply(null, p7All)) + ' 量级），要改的是组合结构本身**——同组取 3 码，失败率恒定 ' + pct(failSame) + '，未来 50 期撞上 ≥7 连败的概率只有约 ' + pct(p7Same) + '，是跨组方案的 1/' + (p7Same ? Math.round(p7Cross / p7Same) : '-') + '。');
   A('');
   A('### 4.4 连败有惯性吗（决定「正在连败的组合要不要碰」）');
   A('');
@@ -310,7 +329,7 @@ function renderChart(res, draws, W0, rows) {
   A('');
   A('| 滞后 | P(本期失败 | 上期失败) | 基准 P(失败) | 差值 |');
   A('| :---: | :---: | :---: | :---: |');
-  const q = (64 * n - combos.reduce((s, c) => s + c.s300, 0)) / (64 * n);
+  const q = (res.mainCount * n - combos.reduce((s, c) => s + c.sAll, 0)) / (res.mainCount * n);
   for (const lag of [1, 2, 3]) {
     let t = 0, s = 0;
     for (const c of combos) for (let i = lag; i < c.flags.length; i++) { if (!c.flags[i - lag]) { t++; if (!c.flags[i]) s++; } }
@@ -344,11 +363,11 @@ function renderChart(res, draws, W0, rows) {
   A('');
   A('### 4.6 64 组当前状态一览（窗口末尾视角）');
   A('');
-  A('| 组合 | 300 期成功次数 | 实测成功率 | 理论成功率 | 最长连败 | ≥5 期连败次数 | 末尾连败 | 近 50 期成功率 |');
+  A('| 组合 | ' + n + ' 期成功次数 | 实测成功率 | 理论成功率 | 最长连败 | ≥5 期连败次数 | 末尾连败 | 近 ' + Math.min(50, n) + ' 期成功率 |');
   A('| :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |');
   const st = combos.slice().sort((x, y) => (y.theory.successRate - x.theory.successRate) || cmpCombo(x.combo, y.combo));
   for (const c of st) {
-    A('| ' + c.combo.join(', ') + ' | ' + c.s300 + ' | ' + pct(c.s300 / n) + ' | ' + pct(c.theory.successRate) + ' | ' + c.longest + ' | ' + c.ge5.length + ' | ' + (c.trailing > 0 ? c.trailing + ' 期' : '无') + ' | ' + pct(c.s50 / Math.min(50, n)) + ' |');
+    A('| ' + c.combo.join(', ') + ' | ' + c.sAll + ' | ' + pct(c.sAll / n) + ' | ' + pct(c.theory.successRate) + ' | ' + c.longest + ' | ' + c.ge5.length + ' | ' + (c.trailing > 0 ? c.trailing + ' 期' : '无') + ' | ' + pct(c.sTail50 / Math.min(50, n)) + ' |');
   }
   A('');
   A('### 4.7 下注动作清单（按你的三个目标）');
@@ -364,13 +383,13 @@ function renderChart(res, draws, W0, rows) {
   const avgQ = combos.reduce((s, c) => s + c.theory.failRate, 0) / combos.length;
   A('| 64 组平均 | ' + pct(avgQ) + ' | ' + pct(streakProb(avgQ, 6, 50)) + ' | ' + pct(streakProb(avgQ, 7, 50)) + ' |');
   A('');
-  const sameGroup = res.allData.filter((c) => c.groupPattern === '同组3码').sort((x, y) => (y.s300 - x.s300) || cmpCombo(x.combo, y.combo));
+  const sameGroup = res.allData.filter((c) => c.groupPattern === '同组3码').sort((x, y) => (y.sAll - x.sAll) || cmpCombo(x.combo, y.combo));
   A('**若允许「同组 3 码」（本图表共 ' + sameGroup.length + ' 组，失败率恒定 25%）**：');
   A('');
-  A('| 组合 | 组 | 实测 300 期成功次数 | 历史最长连败 | ≥5 期连败次数 | 末尾连败 |');
+  A('| 组合 | 组 | 实测 ' + n + ' 期成功次数 | 历史最长连败 | ≥5 期连败次数 | 末尾连败 |');
   A('| :---: | :---: | :---: | :---: | :---: | :---: |');
   for (const c of sameGroup) {
-    A('| ' + c.combo.join(', ') + ' | ' + res.groupOf[c.combo[0]] + ' | ' + c.s300 + ' | ' + c.longest + ' | ' + c.ge5.length + ' | ' + (c.trailing > 0 ? c.trailing + ' 期' : '无') + ' |');
+    A('| ' + c.combo.join(', ') + ' | ' + res.groupOf[c.combo[0]] + ' | ' + c.sAll + ' | ' + c.longest + ' | ' + c.ge5.length + ' | ' + (c.trailing > 0 ? c.trailing + ' 期' : '无') + ' |');
   }
   A('');
   A('**具体怎么选**：');
@@ -419,9 +438,28 @@ async function main() {
     fs.writeFileSync(mdPath, md, 'utf8');
     const pack = {
       chart: Number(cn), rows,
-      window: { first: draws[W0].expect, last: draws[draws.length - 1].expect, first5: P(draws[W0].expect), last5: P(draws[draws.length - 1].expect) },
+      window: { first: draws[W0].expect, last: draws[draws.length - 1].expect, first5: P(draws[W0].expect), last5: P(draws[draws.length - 1].expect), first_time: String(draws[W0].openTime).slice(0, 16), last_time: String(draws[draws.length - 1].openTime).slice(0, 16) },
+      structures: (() => {
+        const winRows = draws.length - W0;
+        const pats = {};
+        for (const c of res.allData) { if (!pats[c.groupPattern]) pats[c.groupPattern] = []; pats[c.groupPattern].push(c); }
+        const o = {};
+        for (const p of Object.keys(pats)) {
+          const arr = pats[p];
+          o[p] = {
+            count: arr.length,
+            theory_success: arr.reduce((s, c) => s + c.theory.successRate, 0) / arr.length,
+            theory_fail: arr.reduce((s, c) => s + c.theory.failRate, 0) / arr.length,
+            measured_success: arr.reduce((s, c) => s + c.sAll, 0) / (arr.length * winRows),
+            avg_ge5: arr.reduce((s, c) => s + c.ge5.length, 0) / arr.length,
+            avg_longest: arr.reduce((s, c) => s + c.longest, 0) / arr.length,
+          };
+        }
+        return o;
+      })(),
       combos: res.mainData.map((c) => ({
-        combo: c.combo, s300: c.s300, s100: c.s100, s50: c.s50, longest: c.longest, ge5_count: c.ge5.length,
+        combo: c.combo, group_pattern: c.groupPattern, success_all: c.sAll, success_tail100: c.sTail100, success_tail50: c.sTail50, longest: c.longest, ge5_count: c.ge5.length,
+        fail_all_open: c.failOpen, fail_all_closed: c.failClosed,
         theory_success: c.theory.successRate, theory_fail: c.theory.failRate,
         ge5: c.ge5.map((s) => ({ start: draws[W0 + s[0]].expect, end: draws[W0 + s[1]].expect, len: s[2] })),
         all_streaks: c.segsWin.map((s) => ({ start: draws[W0 + s[0]].expect, end: draws[W0 + s[1]].expect, len: s[2] })),
