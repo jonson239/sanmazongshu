@@ -414,6 +414,7 @@ async function main() {
     for (const c of Object.keys(chart)) if (chart[c].length !== 250) throw new Error('ERROR: 图表' + cn + ' 代码' + c + ' 不含集合大小异常');
     const res = analyzeChart(cn, chart, groups, draws, W0, universe);
     const md = renderChart(res, draws, W0, rows);
+    fs.writeFileSync(path.join(outDir, 'bet_draws_' + cn + '.json'), JSON.stringify(draws), 'utf8');
     const mdPath = path.join(outDir, '下注成功与连败分析-代码图表' + cn + '.md');
     fs.writeFileSync(mdPath, md, 'utf8');
     const pack = {
