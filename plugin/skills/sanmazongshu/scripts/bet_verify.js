@@ -7,7 +7,7 @@ const charts = JSON.parse(fs.readFileSync(path.resolve(__dirname, '..', 'data', 
 const groups = charts.meta.groups;
 const draws = JSON.parse(fs.readFileSync(path.join(OUT, 'bet_draws.json'), 'utf8')).sort((a, b) => (a.expect < b.expect ? -1 : a.expect > b.expect ? 1 : 0));
 const ROWS = 300;
-const W0 = draws.length - ROWS;
+const W0 = Math.max(0, draws.length - ROWS);
 
 function left3(d) { return String(d.opennumber).split(',').map((s) => s.trim()).filter(Boolean).slice(0, 3).join(''); }
 function streaks(flags) {

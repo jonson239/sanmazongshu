@@ -105,8 +105,8 @@ function analyzeChart(chartNo, chart, groups, draws, W0, universe) {
     let boundaryExtend = 0;                  // 窗口首期若在连败中，向前还连续失败多少期
     if (winFlags[0] === false) { for (let i = W0 - 1; i >= 0 && !flags[i]; i--) boundaryExtend++; }
     const n = winFlags.length;
-    const cnt = (from, to) => { let c = 0; for (let i = from; i < to; i++) if (winFlags[i]) c++; return c; };
-    const s300 = cnt(0, n), s100 = cnt(n - 100, n), s50 = cnt(n - 50, n);
+    const cnt = (from, to) => { let c = 0; for (let i = Math.max(0, from); i < to; i++) if (winFlags[i]) c++; return c; };
+    const s300 = cnt(0, n), s100 = cnt(n - Math.min(100, n), n), s50 = cnt(n - Math.min(50, n), n);
     const streakLen = segsRel.map((s) => s[2]);
     const lastWin = segsRel[segsRel.length - 1];
     const trailing = (lastWin && lastWin[1] === n - 1) ? lastWin[2] : 0;
@@ -142,7 +142,8 @@ function renderChart(res, draws, W0, rows) {
   A('## 第一项 · 下注成功总次数排名');
   A('');
   const board = (w) => {
-    const from = w === 300 ? 0 : w === 100 ? n - 100 : n - 50;
+    const ww = Math.min(w, n);   // 实际窗口长度：短批次时按真实期数算，不按名义窗口除
+    const from = n - ww;
     const arr = combos.map((c) => ({
       c, s: w === 300 ? c.s300 : w === 100 ? c.s100 : c.s50,
       pl: c.succPeriods.filter((x) => x.idx >= from).map((x) => P(x.e)),
@@ -157,11 +158,12 @@ function renderChart(res, draws, W0, rows) {
     A('| 排名 | 组合 (A｜B｜C) | 成功总次数 | 实测成功率 | 理论成功率 | 成功期号明细 |');
     A('| :---: | :---: | :---: | :---: | :---: | :--- |');
     arr.slice(0, 6).forEach((r, i) => {
-      A('| ' + (i + 1) + ' | ' + r.c.combo.join(', ') + ' | ' + r.s + ' | ' + pct(r.s / w) + ' | ' + pct(r.c.theory.successRate) + ' | ' + r.pl.join('、') + ' |');
+      A('| ' + (i + 1) + ' | ' + r.c.combo.join(', ') + ' | ' + r.s + ' | ' + pct(r.s / Math.min(w, n)) + ' | ' + pct(r.c.theory.successRate) + ' | ' + r.pl.join('、') + ' |');
     });
     A('');
   }
-  A('> 并列处理：成功次数降序 → 历史最长连败段升序（越短越稳）→ 组合字典序。近 100 / 50 期 = 本批窗口最后 N 期，窗口内重算。「理论成功率」= 由图表「不含集合」结构直接算出（见第四项），不是拟合值。');
+  A('> 并列处理：成功次数降序 → 历史最长连败段升序（越短越稳）→ 组合字典序。近 100 / 50 期 = 本批窗口最后 N 期，窗口内重算。「理论成功率」= 由图表「不含集合」结构直接算出（见第四项），不是拟合值。'
+    + (n < 300 ? '本次实际 ' + n + ' 期，短于名义窗口，各窗按实际期数 min(w,n) 计算。' : ''));
   A('');
 
   A('## 第二项 · 连续下注失败 ≥5 期次数排名（最近 ' + n + ' 期）');
@@ -346,7 +348,7 @@ function renderChart(res, draws, W0, rows) {
   A('| :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |');
   const st = combos.slice().sort((x, y) => (y.theory.successRate - x.theory.successRate) || cmpCombo(x.combo, y.combo));
   for (const c of st) {
-    A('| ' + c.combo.join(', ') + ' | ' + c.s300 + ' | ' + pct(c.s300 / n) + ' | ' + pct(c.theory.successRate) + ' | ' + c.longest + ' | ' + c.ge5.length + ' | ' + (c.trailing > 0 ? c.trailing + ' 期' : '无') + ' | ' + pct(c.s50 / 50) + ' |');
+    A('| ' + c.combo.join(', ') + ' | ' + c.s300 + ' | ' + pct(c.s300 / n) + ' | ' + pct(c.theory.successRate) + ' | ' + c.longest + ' | ' + c.ge5.length + ' | ' + (c.trailing > 0 ? c.trailing + ' 期' : '无') + ' | ' + pct(c.s50 / Math.min(50, n)) + ' |');
   }
   A('');
   A('### 4.7 下注动作清单（按你的三个目标）');
