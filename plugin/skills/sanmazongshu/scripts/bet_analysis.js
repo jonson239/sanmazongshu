@@ -13,20 +13,44 @@ function parseArgs(argv) {
   for (let i = 2; i < argv.length; i += 2) a[argv[i].replace(/^--/, '')] = argv[i + 1];
   return a;
 }
+// 外部开奖请求的边界：总耗时上限 + 响应体上限（随请求期数放大）+ 流错误/中断一律 reject
+const API_TIMEOUT_MS = 20000;      // 单次请求总耗时上限
+const MAX_BYTES_PER_ROW = 4096;    // 每期预留的响应字节数，总上限按请求期数配置
+
 function fetchDraws(rows) {
   const url = API_URL.replace('{rows}', rows);
+  const maxBytes = Math.max(128 * 1024, rows * MAX_BYTES_PER_ROW);
   return new Promise((resolve, reject) => {
-    https.get(url, { headers: { 'User-Agent': 'Mozilla/5.0' } }, (res) => {
+    let settled = false;
+    let req = null;
+    const timer = setTimeout(() => finish(new Error('ERROR: 开奖请求超时（上限 ' + API_TIMEOUT_MS + ' ms）')), API_TIMEOUT_MS);
+    const finish = (err, val) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (err) { if (req) req.destroy(); reject(err); }
+      else resolve(val);
+    };
+    req = https.get(url, { headers: { 'User-Agent': 'Mozilla/5.0' } }, (res) => {
       let buf = '';
-      res.on('data', (d) => (buf += d));
+      let bytes = 0;
+      res.on('data', (d) => {
+        bytes += Buffer.byteLength(d, 'utf8');
+        if (bytes > maxBytes) { res.destroy(); finish(new Error('ERROR: 开奖响应超过大小上限 ' + maxBytes + ' 字节')); return; }
+        buf += d;
+      });
+      res.on('error', (e) => finish(new Error('ERROR: 开奖响应中断: ' + e.message)));
+      res.on('aborted', () => finish(new Error('ERROR: 开奖响应被中断')));
       res.on('end', () => {
+        if (settled) return;
         try {
           const p = JSON.parse(buf);
-          if (p.code !== 0) return reject(new Error('API code=' + p.code + ' ' + p.msg));
-          resolve((p.data || []).slice().sort((a, b) => (a.expect < b.expect ? -1 : a.expect > b.expect ? 1 : 0)));
-        } catch (e) { reject(e); }
+          if (p.code !== 0) return finish(new Error('API code=' + p.code + ' ' + p.msg));
+          finish(null, (p.data || []).slice().sort((a, b) => (a.expect < b.expect ? -1 : a.expect > b.expect ? 1 : 0)));
+        } catch (e) { finish(e); }
       });
-    }).on('error', reject);
+    });
+    req.on('error', (e) => finish(new Error('ERROR: 开奖请求失败: ' + e.message)));
   });
 }
 function left3(draw) {
