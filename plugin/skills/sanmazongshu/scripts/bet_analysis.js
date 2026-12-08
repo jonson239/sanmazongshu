@@ -172,6 +172,7 @@ function renderChart(res, draws, W0, rows) {
   A('- 分析窗口：' + P(first.expect) + ' – ' + P(last.expect) + '（' + n + ' 期，' + String(first.openTime).slice(0, 16) + ' – ' + String(last.openTime).slice(0, 16) + '）');
   A('- 数据源：api.qkltj.com 彩种 6001（哈希分分彩，1 分钟 1 期），额外取 ' + W0 + ' 期缓冲用于边界判定');
   A('- 组合空间：A×B×C = ' + res.mainCount + ' 组（每组 4 个代码，每期每组恰好 1 个代码不开出）');
+  A('- 下注规则：每一组（A/B/C）里只能选一个代码 → 可下注组合 = A×B×C 的 ' + res.mainCount + ' 组「1+1+1 跨组」；同组取 2~3 个码不在可选范围');
   A('- 判定：3 码中开出 1~2 个 = 下注成功；开出 3 个或 0 个 = 下注失败');
   A('- 期号 = expect 后 5 位');
   A('');
@@ -213,7 +214,9 @@ function renderChart(res, draws, W0, rows) {
   A('| 排名 | 组合 (A｜B｜C) | ≥5 期连败次数 | 最长一次 | 理论失败率 | 各次连败明细（起止期号 · 期数） |');
   A('| :---: | :---: | :---: | :---: | :---: | :--- |');
   ge5rows.slice(0, 10).forEach((r, i) => {
-    const det = r.c.ge5.map((s) => P(draws[W0 + s[0]].expect) + '–' + P(draws[W0 + s[1]].expect) + '（' + s[2] + ' 期）').join('；');
+    // 各次连败明细按连续失败长度降序排列（长度相同按起始期先后）
+    const det = r.c.ge5.slice().sort((a, b) => (b[2] - a[2]) || (a[0] - b[0]))
+      .map((s) => P(draws[W0 + s[0]].expect) + '–' + P(draws[W0 + s[1]].expect) + '（' + s[2] + ' 期）').join('；');
     A('| ' + (i + 1) + ' | ' + r.c.combo.join(', ') + ' | ' + r.k + ' | ' + r.c.longest + ' 期 | ' + pct(r.c.theory.failRate) + ' | ' + det + ' |');
   });
   if (!ge5rows.length) A('| - | - | 0 | - | - | 窗口内无 ≥5 期连败 |');
@@ -231,7 +234,7 @@ function renderChart(res, draws, W0, rows) {
   allStreaks.sort((x, y) => (y.s[2] - x.s[2]) || (y.c.sAll - x.c.sAll) || cmpCombo(x.c.combo, y.c.combo));
   A('| 排名 | 组合 (A｜B｜C) | 起始期号 | 结束期号 | 连续失败期数 | 该组合 ' + n + ' 期成功次数 | 理论失败率 | 当前状态 |');
   A('| :---: | :---: | :---: | :---: | :---: | :---: | :---: | :--- |');
-  allStreaks.slice(0, 10).forEach((r, i) => {
+  allStreaks.slice(0, 20).forEach((r, i) => {
     const isLast = r.c.segsWin.length && r.c.segsWin[r.c.segsWin.length - 1][0] === r.s[0];
     A('| ' + (i + 1) + ' | ' + r.c.combo.join(', ') + ' | ' + P(draws[W0 + r.s[0]].expect) + ' | ' + P(draws[W0 + r.s[1]].expect) + ' | ' + r.s[2] + ' | ' + r.c.sAll + ' | ' + pct(r.c.theory.failRate) + ' | ' + (isLast && r.c.trailing >= r.s[2] ? '连败中（已 ' + r.c.trailing + ' 期）' : '已结束') + ' |');
   });
@@ -302,8 +305,8 @@ function renderChart(res, draws, W0, rows) {
   A('');
   A('### 4.3 不同组合结构的天花板（全部 ' + res.subCount + ' 组三码子集实测 + 理论）');
   A('');
-  A('| 组合结构 | 组数 | 理论成功率 | 实测 ' + n + ' 期平均成功率 | 实测平均最长连败 | 平均 ≥5 期连败次数 |');
-  A('| :--- | :---: | :---: | :---: | :---: | :---: |');
+  A('| 组合结构 | 组数 | 可否下注（本规则：每组只能选一个码） | 理论成功率 | 实测 ' + n + ' 期平均成功率 | 实测平均最长连败 | 平均 ≥5 期连败次数 |');
+  A('| :--- | :---: | :---: | :---: | :---: | :---: | :---: |');
   const pats = {};
   for (const c of res.allData) { if (!pats[c.groupPattern]) pats[c.groupPattern] = []; pats[c.groupPattern].push(c); }
   for (const p of Object.keys(pats)) {
@@ -312,30 +315,31 @@ function renderChart(res, draws, W0, rows) {
     const avgTh = arr.reduce((s, c) => s + c.theory.successRate, 0) / arr.length;
     const avgLong = arr.reduce((s, c) => s + c.longest, 0) / arr.length;
     const avgGe5 = arr.reduce((s, c) => s + c.ge5.length, 0) / arr.length;
-    A('| ' + p + ' | ' + arr.length + ' | ' + pct(avgTh) + '（单组区间 ' + pct(Math.min.apply(null, arr.map((c) => c.theory.successRate))) + '–' + pct(Math.max.apply(null, arr.map((c) => c.theory.successRate))) + '） | ' + pct(avgRate) + ' | ' + avgLong.toFixed(1) + ' 期 | ' + avgGe5.toFixed(1) + ' 次 |');
+    A('| ' + p + ' | ' + arr.length + ' | ' + (p === '1+1+1 跨组' ? '可' : '不可（同组取了两个码）') + ' | ' + pct(avgTh) + '（单组区间 ' + pct(Math.min.apply(null, arr.map((c) => c.theory.successRate))) + '–' + pct(Math.max.apply(null, arr.map((c) => c.theory.successRate))) + '） | ' + pct(avgRate) + ' | ' + avgLong.toFixed(1) + ' 期 | ' + avgGe5.toFixed(1) + ' 次 |');
   }
   A('');
   A('> 原因：每期每组 4 个代码恰好 1 个不开出。① 同组取 3 码 → 最多 1 个被关 → 至少 2 个开出 → 成功 75%，且失败率恒定 25%；② 1+1+1 跨组 → 三码各自 3/4 概率开出 → 成功 ≈56.3%，但跨组「不含集合」重叠越多越差；③ 2+1 跨组 → 同组那两个码不可能同时被关 → 至少 1 个开出 → 成功 ≈62.5%。');
+  A('> **你的下注规则**：每一组（A/B/C）里只能选一个代码，因此**只有「1+1+1 跨组」可下注**；「同组 3 码」「2+1 跨组」在同一组里取了两个码，按注数规则不在可选范围，本报告里只作结构对照。');
   A('');
   A('### 4.3b 三种结构对目标①③的可达性（未来 50 期）');
   A('');
-  A('| 结构 | 理论失败率 | 理论成功率 | ≥6 连败概率 | ≥7 连败概率 | 实测平均 ≥5 连败次数 |');
-  A('| :--- | :---: | :---: | :---: | :---: | :---: |');
+  A('| 结构 | 可否下注（本规则） | 理论失败率 | 理论成功率 | ≥6 连败概率 | ≥7 连败概率 | 实测平均 ≥5 连败次数 |');
+  A('| :--- | :---: | :---: | :---: | :---: | :---: | :---: |');
   const structRows = [];
   for (const key of ['同组3码', '2+1 跨组', '1+1+1 跨组']) {
     const arr = pats[key] || [];
     const avgFail = arr.length ? arr.reduce((s, c) => s + c.theory.failRate, 0) / arr.length : 0;
     const avgGe5 = arr.length ? arr.reduce((s, c) => s + c.ge5.length, 0) / arr.length : 0;
-    structRows.push([key + '（' + arr.length + ' 组）', avgFail, avgGe5]);
+    structRows.push([key + '（' + arr.length + ' 组）', avgFail, avgGe5, key === '1+1+1 跨组' ? '可' : '不可']);
   }
   for (const sr of structRows) {
-    A('| ' + sr[0] + ' | ' + pct(sr[1]) + ' | ' + pct(1 - sr[1]) + ' | ' + pct(streakProb(sr[1], 6, 50)) + ' | ' + pct(streakProb(sr[1], 7, 50)) + ' | ' + sr[2].toFixed(1) + ' 次 |');
+    A('| ' + sr[0] + ' | ' + sr[3] + ' | ' + pct(sr[1]) + ' | ' + pct(1 - sr[1]) + ' | ' + pct(streakProb(sr[1], 6, 50)) + ' | ' + pct(streakProb(sr[1], 7, 50)) + ' | ' + sr[2].toFixed(1) + ' 次 |');
   }
   A('');
   const failSame = structRows[0][1], failCross = structRows[2][1];
   const p7Same = streakProb(failSame, 7, 50), p7Cross = streakProb(failCross, 7, 50);
   const p7All = combos.map((c) => streakProb(c.theory.failRate, 7, 50));
-  A('> 这是本次分析最重要的结论：**要达成「不出现连续失败 ≥6/≥7 期」，靠「在 ' + res.mainCount + ' 组里挑表现好的」是做不到的（各家 ≥7 连败概率都在 ' + pct(Math.min.apply(null, p7All)) + '–' + pct(Math.max.apply(null, p7All)) + ' 量级），要改的是组合结构本身**——同组取 3 码，失败率恒定 ' + pct(failSame) + '，未来 50 期撞上 ≥7 连败的概率只有约 ' + pct(p7Same) + '，是跨组方案的 1/' + (p7Same ? Math.round(p7Cross / p7Same) : '-') + '。');
+  A('> 结构对照：同组取 3 码失败率恒定 ' + pct(failSame) + '，未来 50 期撞上 ≥7 连败的概率只有约 ' + pct(p7Same) + '（是 1+1+1 跨组 ' + pct(p7Cross) + ' 的 1/' + (p7Same ? Math.round(p7Cross / p7Same) : '-') + '），但按「每组只能选一个码」的规则它不可选，只能作对照。**在可下的 ' + res.mainCount + ' 组里，靠「挑表现好的」压连败是做不到的**（各家 ≥7 连败概率都在 ' + pct(Math.min.apply(null, p7All)) + '–' + pct(Math.max.apply(null, p7All)) + ' 量级），能做的只有：按理论成功率挑、把注数摊开、并接受跨组连败风险。');
   A('');
   A('### 4.4 连败有惯性吗（决定「正在连败的组合要不要碰」）');
   A('');
@@ -412,22 +416,50 @@ function renderChart(res, draws, W0, rows) {
   const avgQ = combos.reduce((s, c) => s + c.theory.failRate, 0) / combos.length;
   A('| 64 组平均 | ' + pct(avgQ) + ' | ' + pct(streakProb(avgQ, 6, 50)) + ' | ' + pct(streakProb(avgQ, 7, 50)) + ' |');
   A('');
-  const sameGroup = res.allData.filter((c) => c.groupPattern === '同组3码').sort((x, y) => (y.sAll - x.sAll) || cmpCombo(x.combo, y.combo));
-  A('**若允许「同组 3 码」（本图表共 ' + sameGroup.length + ' 组，失败率恒定 25%）**：');
-  A('');
-  A('| 组合 | 组 | 实测 ' + n + ' 期成功次数 | 历史最长连败 | ≥5 期连败次数 | 末尾连败 |');
-  A('| :---: | :---: | :---: | :---: | :---: | :---: |');
-  for (const c of sameGroup) {
-    A('| ' + c.combo.join(', ') + ' | ' + res.groupOf[c.combo[0]] + ' | ' + c.sAll + ' | ' + c.longest + ' | ' + c.ge5.length + ' | ' + (c.trailing > 0 ? c.trailing + ' 期' : '无') + ' |');
-  }
+  A('**按你的注数规则（每组只能选一个码），可选池就是上面这 ' + res.mainCount + ' 组 1+1+1 跨组组合**；同组 3 码（本图表共 ' + res.allData.filter((c) => c.groupPattern === '同组3码').length + ' 组，理论成功率 75%）和 2+1 跨组（共 ' + res.allData.filter((c) => c.groupPattern === '2+1 跨组').length + ' 组）都在同一组里取了两个码，不进入下注清单。');
   A('');
   A('**具体怎么选**：');
   A('');
   A('1. 先按**理论成功率**选组合（4.2 的表），它由图表数据结构算出，不受历史开奖运气干扰；这直接服务目标②。');
   A('2. 再用**理论失败率**估算连败风险（4.7 表）；失败率越低，未来撞上 ≥6/≥7 连败的概率越小，直接服务目标①③。');
-  A('3. 要押多注时，挑**互不共享代码**的组合（4.5），把单注的风险摊开；同一组内可押多个互补子集，篮子失败率不叠加。');
-  A('4. 若允许跨组放宽到「同组 3 码」，成功率上限 75%、失败率恒定 25%，是达成目标①③最稳的结构（代价：可选组合只有 12 组，且同组内不同子集会同生共死）。');
+  A('3. 要押多注时，挑**互不共享代码**的组合（4.5），把单注的风险摊开；共享 2 个代码的两组实测同输率比独立假设高 46.5%，务必避开。');
+  A('4. 规则限制：每组只能选一个码 → 只能在 1+1+1 跨组的 ' + res.mainCount + ' 组里选；「同组 3 码」虽然成功率上限 75%、是压连败最稳的结构，但按你的注数规则不可用。');
   A('5. 「当前正在连败」不用当加减仓信号（4.4 已验证无惯性），但要记录下来，供后续验证时复盘。');
+  A('');
+  A('### 4.8 如果是我，我会怎么选（结论：直接押这 4 组）');
+  A('');
+  // 候选池：只含 1+1+1 跨组（符合「每组只能选一个码」规则）；按理论成功率降序贪心选，
+  // 并强制与已选组合「一个代码都不共享」，把同输风险摊开。
+  const slots3 = ['A', 'B', 'C'];
+  const usedSlot = { A: new Set(), B: new Set(), C: new Set() };
+  const myPicks = [];
+  for (const r of thByCombo) {
+    if (myPicks.length >= 4) break;
+    const codes = r.c.combo;
+    let ok = true;
+    for (let i = 0; i < 3; i++) if (usedSlot[slots3[i]].has(codes[i])) ok = false;
+    if (!ok) continue;
+    myPicks.push(r.c);
+    for (let i = 0; i < 3; i++) usedSlot[slots3[i]].add(codes[i]);
+  }
+  const avgFailAll = combos.reduce((s, c) => s + c.theory.failRate, 0) / combos.length;
+  A('**我的选择：' + myPicks.map((c) => c.combo.join(', ')).join(' ／ ') + '（4 组，两两之间一个代码都不共享）**');
+  A('');
+  A('| 优先级 | 三代码组合 (A｜B｜C) | 理论成功率 | 理论失败率 | 实测 ' + n + ' 期成功率 | 最长连败 | ≥5 期连败次数 | 未来 50 期 ≥7 连败概率 |');
+  A('| :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |');
+  myPicks.forEach((c, i) => {
+    A('| ' + (i + 1) + ' | ' + c.combo.join(', ') + ' | ' + pct(c.theory.successRate) + ' | ' + pct(c.theory.failRate) + ' | ' + pct(c.sAll / n) + ' | ' + c.longest + ' 期 | ' + c.ge5.length + ' 次 | ' + pct(streakProb(c.theory.failRate, 7, 50)) + ' |');
+  });
+  A('');
+  A('**为什么是这 4 组**：');
+  A('');
+  A('1. **按理论成功率挑，不按历史排名挑**：64 组理论成功率区间只有 ' + pct(thMin) + '–' + pct(thMax) + '，而 ' + n + ' 期实测的抽样噪声 σ ≈ ' + sigmaPP.toFixed(1) + 'pp，比结构差还大（理论与实测 r = ' + corr.toFixed(3) + '），历史榜单基本是噪声排序，所以只用结构不用榜单。');
+  A('2. **四个槽位各取不同代码**：这 4 组两两之间一个代码都不共享。按 4.5 实测，互不共享代码的两组同时失败率比独立假设低 18.3%（共享 2 个代码则高 46.5%），所以这 4 注不会一起输，注数摊得开。');
+  A('3. **失败率压在可下注区间的下沿**：这 4 组的理论失败率 ' + pct(Math.min.apply(null, myPicks.map((c) => c.theory.failRate))) + '–' + pct(Math.max.apply(null, myPicks.map((c) => c.theory.failRate))) + '，优于 ' + res.mainCount + ' 组平均 ' + pct(avgFailAll) + '，未来 50 期撞 ≥7 连败的概率都 ≤ ' + pct(Math.max.apply(null, myPicks.map((c) => streakProb(c.theory.failRate, 7, 50)))) + '。');
+  A('4. **不拿当前状态加减仓**：4.4 已验证连败无惯性（lag1–3 差异都在噪声内），「正在连败」既不是加仓信号也不是回避理由，所以这里没有按末尾连败筛选。');
+  A('5. **避开结构性最差的几组**：' + thByCombo.slice(-5).reverse().map((r) => r.c.combo.join(', ') + '（' + pct(r.t) + '）').join('、') + ' 结构性最差，不选。');
+  A('');
+  A('**实操**：每期按这 4 组各下一注（每注都是 A/B/C 各一个码，符合「每组只能选一个码」）；要加仓优先加理论成功率最高的第 1 组，而不是同时给其它组加码；先用配套 bet_pack 的 flags 逐期回放核对命中与连败，再决定是否放大注数。');
   A('');
   return out.join('\n');
 }
