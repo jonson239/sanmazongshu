@@ -445,10 +445,12 @@ function renderChart(res, draws, W0, rows) {
   const avgFailAll = combos.reduce((s, c) => s + c.theory.failRate, 0) / combos.length;
   A('**我的选择：' + myPicks.map((c) => c.combo.join(', ')).join(' ／ ') + '（4 组，两两之间一个代码都不共享）**');
   A('');
-  A('| 优先级 | 三代码组合 (A｜B｜C) | 理论成功率 | 理论失败率 | 实测 ' + n + ' 期成功率 | 最长连败 | ≥5 期连败次数 | 未来 50 期 ≥7 连败概率 |');
+  A('| 优先级 | 三代码组合 (A｜B｜C) | 理论成功率 | 理论失败率 | 实测 ' + n + ' 期成功率 | 最长连败 | ≥5 期连败次数与段长 | 未来 50 期 ≥7 连败概率 |');
   A('| :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |');
   myPicks.forEach((c, i) => {
-    A('| ' + (i + 1) + ' | ' + c.combo.join(', ') + ' | ' + pct(c.theory.successRate) + ' | ' + pct(c.theory.failRate) + ' | ' + pct(c.sAll / n) + ' | ' + c.longest + ' 期 | ' + c.ge5.length + ' 次 | ' + pct(streakProb(c.theory.failRate, 7, 50)) + ' |');
+    // ≥5 期连败：次数 + 各段长度（从长到短），例：2 次，8 期、7 期
+    const ge5Lens = c.ge5.slice().sort((a, b) => b[2] - a[2]).map((s) => s[2] + ' 期');
+    A('| ' + (i + 1) + ' | ' + c.combo.join(', ') + ' | ' + pct(c.theory.successRate) + ' | ' + pct(c.theory.failRate) + ' | ' + pct(c.sAll / n) + ' | ' + c.longest + ' 期 | ' + c.ge5.length + ' 次，' + ge5Lens.join('、') + ' | ' + pct(streakProb(c.theory.failRate, 7, 50)) + ' |');
   });
   A('');
   A('**为什么是这 4 组**：');
