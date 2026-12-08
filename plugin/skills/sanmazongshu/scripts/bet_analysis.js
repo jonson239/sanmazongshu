@@ -23,15 +23,17 @@ function fetchDraws(rows) {
   return new Promise((resolve, reject) => {
     let settled = false;
     let req = null;
-    const timer = setTimeout(() => finish(new Error('ERROR: 开奖请求超时（上限 ' + API_TIMEOUT_MS + ' ms）')), API_TIMEOUT_MS);
+    let timer = null;
     const finish = (err, val) => {
       if (settled) return;
       settled = true;
-      clearTimeout(timer);
+      if (timer) clearTimeout(timer);
       if (err) { if (req) req.destroy(); reject(err); }
       else resolve(val);
     };
-    req = https.get(url, { headers: { 'User-Agent': 'Mozilla/5.0' } }, (res) => {
+    timer = setTimeout(() => finish(new Error('ERROR: 开奖请求超时（上限 ' + API_TIMEOUT_MS + ' ms）')), API_TIMEOUT_MS);
+    try {
+      req = https.get(url, { headers: { 'User-Agent': 'Mozilla/5.0' } }, (res) => {
       let buf = '';
       let bytes = 0;
       res.on('data', (d) => {
@@ -49,8 +51,11 @@ function fetchDraws(rows) {
           finish(null, (p.data || []).slice().sort((a, b) => (a.expect < b.expect ? -1 : a.expect > b.expect ? 1 : 0)));
         } catch (e) { finish(e); }
       });
-    });
-    req.on('error', (e) => finish(new Error('ERROR: 开奖请求失败: ' + e.message)));
+      });
+    } catch (e) {
+      finish(new Error('ERROR: 开奖请求失败: ' + e.message));
+    }
+    if (req) req.on('error', (e) => finish(new Error('ERROR: 开奖请求失败: ' + e.message)));
   });
 }
 function left3(draw) {
